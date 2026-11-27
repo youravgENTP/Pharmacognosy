@@ -72,3 +72,14 @@ test("shared controls use theme tokens instead of a fixed dark palette", () => {
   assert.match(controls, /\.data-export-submit:disabled[\s\S]*background:\s*var\(--control-disabled-bg\)/);
   assert.match(controls, /\.constituent-delete,[\s\S]*background:\s*var\(--control-danger-bg\)/);
 });
+
+test("Herb Garden headings and mnemonic controls use semantic theme tokens", () => {
+  const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+  assert.match(css, /\.category-header \{[^}]*color:\s*var\(--text-primary, var\(--ink\)\)/);
+  assert.match(css, /\.category-header h2 \{[^}]*color:\s*var\(--text-primary, var\(--ink\)\)/);
+  assert.match(css, /\.category-header \.count \{[^}]*color:\s*var\(--text-muted, var\(--muted\)\)/);
+  assert.match(css, /\.mnemonic-canonical \{[^}]*background:\s*var\(--control-bg\)[^}]*color:\s*var\(--control-muted\)/);
+  assert.match(css, /\.mnemonic-canonical\.selected \{[^}]*background:\s*var\(--control-accent-bg\)[^}]*color:\s*var\(--control-accent-text\)/);
+  assert.match(css, /\.mnemonic-save-status, \.mnemonic-read-only \{[^}]*color:\s*var\(--text-muted\)/);
+  assert.match(css, /\.mnemonic-preference-error \{[^}]*color:\s*var\(--control-danger-text\)/);
+});

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Star, X } from "lucide-react";
 import { StudyContentEditor } from "@/components/study-content-editor";
 import type { StudyBlock, StudyItem } from "@/lib/db/schema";
+import { MnemonicSaveError, persistMnemonicContent } from "@/lib/mnemonic-save";
 
 type MnemonicVersion = {
   id: string;
@@ -28,6 +29,7 @@ export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveSt
   const [content, setContent] = useState<MnemonicContent>({ items: [], blocks: [] });
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<"saved" | "dirty" | "saving" | "error">("saved");
+  const [saveError, setSaveError] = useState<string>();
   const timer = useRef<number | undefined>(undefined);
   const revision = useRef(0);
   const saveQueue = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -54,6 +56,7 @@ export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveSt
         setPreferenceError(undefined);
         setSelectedUserId(selected?.userId ?? NEW_MINE);
         setContent(selected ? { items: selected.items, blocks: selected.blocks } : { items: [], blocks: [] });
+        setSaveError(undefined);
         setStatus("saved");
         setLoading(false);
       })
@@ -73,19 +76,21 @@ export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveSt
     manualSaveRef.current = async () => {
       window.clearTimeout(timer.current);
       const contentSaved = editableRef.current ? await save(contentRef.current, revision.current) : true;
-      return contentSaved && await preferenceQueue.current;
+      await preferenceQueue.current;
+      return contentSaved;
     };
     return () => { manualSaveRef.current = null; };
   // The registered function reads refs and therefore does not need re-registration.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [manualSaveRef]);
-  useEffect(() => { onSaveStatusChange?.(preferenceError ? "error" : preferenceSaving ? "saving" : status); }, [onSaveStatusChange, preferenceError, preferenceSaving, status]);
+  useEffect(() => { onSaveStatusChange?.(status); }, [onSaveStatusChange, status]);
   useEffect(() => () => onSaveStatusChange?.("saved"), [onSaveStatusChange]);
 
-  function selectVersion(userId: string) {
+  async function selectVersion(userId: string) {
     window.clearTimeout(timer.current);
-    if (status === "dirty" && editable) void save(content, revision.current);
+    if (status !== "saved" && editableRef.current && !await save(contentRef.current, revision.current)) return;
     setStatus("saved");
+    setSaveError(undefined);
     if (userId === NEW_MINE) {
       setSelectedUserId(NEW_MINE);
       setContent({ items: [], blocks: [] });
@@ -119,6 +124,7 @@ export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveSt
   function change(next: MnemonicContent) {
     if (!editable) return;
     setContent(next);
+    setSaveError(undefined);
     setStatus("dirty");
     revision.current += 1;
     const expectedRevision = revision.current;
@@ -132,15 +138,17 @@ export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveSt
     const run = async () => {
       setStatus("saving");
       try {
-        const response = await fetch(`/api/drugs/${drugId}/mnemonics/me`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(snapshot) });
-        if (!response.ok) throw new Error();
-        const saved = await response.json() as MnemonicVersion;
-        if (JSON.stringify({ items: saved.items, blocks: saved.blocks }) !== JSON.stringify(snapshot)) throw new Error("암기법 서버 검증 결과가 편집 내용과 일치하지 않습니다.");
+        const saved = await persistMnemonicContent<MnemonicVersion>(fetch, `/api/drugs/${drugId}/mnemonics/me`, snapshot);
         setVersions((current) => [saved, ...current.filter((version) => version.userId !== saved.userId)]);
         setSelectedUserId((current) => current === savingSelection ? saved.userId : current);
-        if (revision.current === expectedRevision) setStatus("saved");
+        if (revision.current === expectedRevision) { setSaveError(undefined); setStatus("saved"); }
         return true;
-      } catch { if (revision.current === expectedRevision) setStatus("error"); return false; }
+      } catch (error) {
+        const failure = error instanceof MnemonicSaveError ? error : new MnemonicSaveError("server", error instanceof Error ? error.message : "암기법을 저장하지 못했습니다.");
+        console.error("[MnemonicAutosave] save failed", { kind: failure.kind, status: failure.status, message: failure.message, paths: failure.paths });
+        if (revision.current === expectedRevision) { setSaveError(failure.message); setStatus("error"); }
+        return false;
+      }
     };
     const queued = saveQueue.current.then(run, run);
     saveQueue.current = queued;
@@ -150,12 +158,12 @@ export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveSt
   return <section className="profile-field mnemonic-field">
     <div className="profile-field-title mnemonic-title">
       <h2>암기법</h2>
-      {!loading && versions.length ? <select className="mnemonic-version-select" aria-label="암기법 작성자" value={selectedUserId} onChange={(event) => selectVersion(event.target.value)}>
+      {!loading && versions.length ? <select className="mnemonic-version-select" aria-label="암기법 작성자" value={selectedUserId} onChange={(event) => void selectVersion(event.target.value)}>
         {versions.map((version) => <option key={version.userId} value={version.userId}>{preferredMnemonicUserId === version.userId ? "★ " : ""}{labels.get(version.userId)}</option>)}
         {!versions.some((version) => version.isMine) ? <option value={NEW_MINE}>+ 내 암기법 만들기</option> : null}
       </select> : null}
       {!loading && selected ? <button className={`mnemonic-canonical ${preferredMnemonicUserId === selected.userId ? "selected" : ""}`} type="button" disabled={preferenceSaving || preferredMnemonicUserId === selected.userId} onClick={() => void setCanonical()}><Star size={13} fill={preferredMnemonicUserId === selected.userId ? "currentColor" : "none"}/>{preferredMnemonicUserId === selected.userId ? "대표" : preferenceSaving ? "저장 중…" : "대표로 지정"}</button> : null}
-      {!loading && editable ? <span className={`mnemonic-save-status ${status}`}>{status === "saving" ? "저장 중…" : status === "error" ? "저장 실패" : status === "dirty" ? "변경됨" : "저장됨"}</span> : null}
+      {!loading && editable ? status === "error" ? <button type="button" className="mnemonic-save-status error" title={saveError} aria-label={`암기법 저장 실패. ${saveError ?? "다시 시도하세요."}`} onClick={() => void save(contentRef.current, revision.current)}>저장 실패 · 재시도</button> : <span className={`mnemonic-save-status ${status}`}>{status === "saving" ? "저장 중…" : status === "dirty" ? "변경됨" : "저장됨"}</span> : null}
       {!loading && !editable ? <span className="mnemonic-read-only">읽기 전용</span> : null}
       <button className="field-remove" onClick={onRemove} title="이 생약에서 필드 삭제" aria-label="암기법 삭제"><X size={21}/></button>
     </div>

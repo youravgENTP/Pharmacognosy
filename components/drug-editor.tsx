@@ -65,6 +65,7 @@ function DrugEditorContent({ id, dataRevision, initial, family, archive, catalog
   const [mergeSaving, setMergeSaving] = useState(false);
   const [mergeError, setMergeError] = useState<string>();
   const [snapshotFormat, setSnapshotFormat] = useState<"png" | "pdf">();
+  const profileRef = useRef<HTMLDivElement>(null);
   const [mnemonicSnapshot, setMnemonicSnapshot] = useState<MnemonicSnapshotContent>();
   const [snapshotFamily, setSnapshotFamily] = useState(family);
   const first = useRef(true);
@@ -455,8 +456,8 @@ function DrugEditorContent({ id, dataRevision, initial, family, archive, catalog
     mnemonic: mnemonicSnapshot, archive, catalogIndex, referenceIndex, taxonomy: constituentData,
   };
   const closeInProgress = closeState === "saving" || closeState === "verifying" || closeState === "closing";
-  return <div className={`drug-profile ${modal ? "in-modal" : "standalone"} ${closeInProgress ? "close-in-progress" : ""}`} aria-busy={closeInProgress}>
-    {snapshotFormat ? <DataCardSnapshotExport initialFormat={snapshotFormat} data={snapshotData} onClose={() => setSnapshotFormat(undefined)}/> : null}
+  return <div ref={profileRef} className={`drug-profile ${modal ? "in-modal" : "standalone"} ${closeInProgress ? "close-in-progress" : ""}`} aria-busy={closeInProgress}>
+    {snapshotFormat ? <DataCardSnapshotExport initialFormat={snapshotFormat} data={snapshotData} sourceCardRef={profileRef} onClose={() => setSnapshotFormat(undefined)}/> : null}
     {mergeSession && mergeVisible ? <DataCardMergeEditor session={mergeSession} resolutions={mergeResolutions} saving={mergeSaving} error={mergeError} indexLabel={formatDrugIndex(catalogIndex, referenceIndex, archive)} onResolutionsChange={setMergeResolutions} onCancel={() => { setMergeVisible(false); if (closePending) cancelPendingClose(); }} onSave={(value) => void saveMerged(value)}/> : null}
     {showSaved ? <div className="data-card-saved-toast" role="status" aria-live="polite"><Check size={14}/> Saved!</div> : null}
     {closeError ? <p className="form-error" role="alert">{closeError}</p> : null}

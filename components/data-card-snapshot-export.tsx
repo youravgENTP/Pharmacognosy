@@ -1,13 +1,13 @@
 "use client";
 
 import { Download, LoaderCircle, Plus, X } from "lucide-react";
-import { forwardRef, useMemo, useRef, useState } from "react";
+import { forwardRef, useMemo, useRef, useState, type RefObject } from "react";
 import { StudyContentEditor } from "@/components/study-content-editor";
 import type { MnemonicSnapshotContent } from "@/components/drug-mnemonic-versions";
 import type { TaxonomyData } from "@/components/hierarchy-editor";
 import type { FieldInputMode, ImportanceLevel, OriginPlant, StudyBlock, StudyItem } from "@/lib/db/schema";
 import { formatDrugIndex } from "@/lib/drug-index";
-import { dataCardSnapshotFilename, SNAPSHOT_WIDTH, snapshotDimensions, snapshotSizeError } from "@/lib/export/data-card-snapshot";
+import { dataCardSnapshotFilename, snapshotDimensions, snapshotSizeError } from "@/lib/export/data-card-snapshot";
 
 type SnapshotFormat = "png" | "pdf";
 type Archive = { prefix: string; name: string; originalIndexType?: "catalog" | "reference"; originalIndex: number } | null;
@@ -32,7 +32,12 @@ export type DataCardSnapshotData = {
   taxonomy: TaxonomyData;
 };
 
-export function DataCardSnapshotExport({ initialFormat, data, onClose }: { initialFormat: SnapshotFormat; data: DataCardSnapshotData; onClose: () => void }) {
+export function DataCardSnapshotExport({ initialFormat, data, sourceCardRef, onClose }: {
+  initialFormat: SnapshotFormat;
+  data: DataCardSnapshotData;
+  sourceCardRef: RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+}) {
   const renderer = useRef<HTMLDivElement>(null);
   const exportLock = useRef(false);
   const [format, setFormat] = useState<SnapshotFormat>(initialFormat);
@@ -40,7 +45,7 @@ export function DataCardSnapshotExport({ initialFormat, data, onClose }: { initi
   const [includeControls, setIncludeControls] = useState(false);
   const [theme, setTheme] = useState<"day" | "current">("day");
   const [includeEmpty, setIncludeEmpty] = useState(true);
-  const [mediaSources, setMediaSources] = useState<Record<string, string>>({});
+  const [renderInput, setRenderInput] = useState<{ width: number; mediaSources: Record<string, string> }>();
   const [phase, setPhase] = useState<"idle" | "media" | "render" | "download">("idle");
   const [error, setError] = useState<string>();
   const currentTheme = typeof document === "undefined" || document.documentElement.dataset.theme !== "night" ? "day" : "night";
@@ -53,9 +58,11 @@ export function DataCardSnapshotExport({ initialFormat, data, onClose }: { initi
     exportLock.current = true;
     setError(undefined);
     try {
+      const cssWidth = Math.round(sourceCardRef.current?.getBoundingClientRect().width ?? 0);
+      if (cssWidth <= 0) throw new Error("현재 Data Card의 폭을 측정하지 못했습니다. 카드를 열고 다시 시도하세요.");
       setPhase("media");
-      const loadedMedia = await preloadPrivateMedia(mediaIds);
-      setMediaSources(loadedMedia);
+      const mediaSources = await preloadPrivateMedia(mediaIds);
+      setRenderInput({ width: cssWidth, mediaSources });
       await nextPaint(2);
       await document.fonts?.ready;
       const node = renderer.current;
@@ -64,7 +71,7 @@ export function DataCardSnapshotExport({ initialFormat, data, onClose }: { initi
       expandTextareas(node);
 
       const cssHeight = Math.ceil(Math.max(node.scrollHeight, node.getBoundingClientRect().height));
-      const dimensions = snapshotDimensions(SNAPSHOT_WIDTH, cssHeight, pixelRatio);
+      const dimensions = snapshotDimensions(cssWidth, cssHeight, pixelRatio);
       const sizeError = snapshotSizeError(dimensions);
       if (sizeError) throw new Error(sizeError);
 
@@ -72,7 +79,7 @@ export function DataCardSnapshotExport({ initialFormat, data, onClose }: { initi
       await nextPaint();
       const { toCanvas } = await import("html-to-image");
       const canvas = await toCanvas(node, {
-        width: SNAPSHOT_WIDTH,
+        width: cssWidth,
         height: cssHeight,
         pixelRatio,
         backgroundColor: renderTheme === "day" ? "#ffffff" : "#171b1f",
@@ -91,7 +98,7 @@ export function DataCardSnapshotExport({ initialFormat, data, onClose }: { initi
     } finally {
       exportLock.current = false;
       setPhase("idle");
-      setMediaSources({});
+      setRenderInput(undefined);
     }
   }
 
@@ -106,15 +113,15 @@ export function DataCardSnapshotExport({ initialFormat, data, onClose }: { initi
           <label className="snapshot-check"><input type="checkbox" checked={includeControls} onChange={(event) => setIncludeControls(event.target.checked)} disabled={busy}/><span>편집 컨트롤 포함</span></label>
           <label className="snapshot-check"><input type="checkbox" checked={includeEmpty} onChange={(event) => setIncludeEmpty(event.target.checked)} disabled={busy}/><span>빈 필드 포함</span></label>
         </div>
-        <p className="snapshot-export-note">약 1200 CSS px 폭으로 전체 높이를 측정합니다. 너무 긴 카드는 브라우저 한도를 감지해 잘린 파일 대신 해결 방법을 안내합니다.</p>
+        <p className="snapshot-export-note">현재 카드의 폭과 글자 크기로 전체 내용을 내보냅니다. 픽셀 배율은 파일 해상도에만 적용됩니다.</p>
         {busy ? <div className="snapshot-export-progress" role="status"><LoaderCircle className="progress-spinner" size={18}/><span>{phase === "media" ? "인증된 이미지와 폰트를 불러오는 중…" : phase === "render" ? "전체 Data Card를 렌더링하는 중…" : "파일 다운로드를 준비하는 중…"}</span></div> : null}
         {error ? <p className="snapshot-export-error" role="alert">{error}</p> : null}
         <footer><button onClick={onClose} disabled={busy}>취소</button><button className="primary" onClick={() => void exportSnapshot()} disabled={busy}><Download size={15}/>{busy ? "내보내는 중…" : `${format.toUpperCase()} 내보내기`}</button></footer>
       </section>
     </div>
-    <div className="snapshot-render-host" aria-hidden="true">
-      <DataCardSnapshotRenderer ref={renderer} data={data} theme={renderTheme} includeControls={includeControls} includeEmpty={includeEmpty} mediaSources={mediaSources}/>
-    </div>
+    {renderInput ? <div className="snapshot-render-host" style={{ width: renderInput.width }} aria-hidden="true" inert>
+      <DataCardSnapshotRenderer ref={renderer} data={data} theme={renderTheme} includeControls={includeControls} includeEmpty={includeEmpty} mediaSources={renderInput.mediaSources}/>
+    </div> : null}
   </>;
 }
 
@@ -175,7 +182,15 @@ async function preloadPrivateMedia(ids: string[]) {
   return Object.fromEntries(entries);
 }
 function blobDataUrl(blob: Blob) { return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error("이미지 데이터를 읽지 못했습니다.")); reader.readAsDataURL(blob); }); }
-async function waitForImages(root: HTMLElement) { await Promise.all([...root.querySelectorAll("img")].map((image) => image.complete && image.naturalWidth > 0 ? Promise.resolve() : new Promise<void>((resolve, reject) => { image.addEventListener("load", () => resolve(), { once: true }); image.addEventListener("error", () => reject(new Error(`이미지 “${image.alt || "학습 자료"}”을(를) 렌더링하지 못했습니다. 누락된 이미지 없이 내보내려면 미디어를 확인하세요.`)), { once: true }); }))); }
+async function waitForImages(root: HTMLElement) {
+  await Promise.all([...root.querySelectorAll("img")].map(async (image) => {
+    try {
+      await image.decode();
+    } catch {
+      throw new Error(`이미지 “${image.alt || "학습 자료"}”을(를) 렌더링하지 못했습니다. 미디어를 확인한 뒤 다시 시도하세요.`);
+    }
+  }));
+}
 function expandTextareas(root: HTMLElement) { root.querySelectorAll("textarea").forEach((textarea) => { textarea.style.height = "auto"; textarea.style.height = `${textarea.scrollHeight}px`; textarea.style.overflow = "hidden"; textarea.style.resize = "none"; }); }
 function canvasBlob(canvas: HTMLCanvasElement) { return new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("PNG 인코딩에 실패했습니다. Pixel ratio를 낮춰 다시 시도하세요.")), "image/png")); }
 async function pdfBlob(canvas: HTMLCanvasElement, pixelRatio: number) {

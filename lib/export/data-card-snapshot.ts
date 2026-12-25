@@ -1,5 +1,3 @@
-export const SNAPSHOT_WIDTH = 1200;
-
 // 16,384 is the most conservative current maximum dimension among the
 // browsers we support. The area guard avoids allocation failures before the
 // browser has a chance to return a useful error.

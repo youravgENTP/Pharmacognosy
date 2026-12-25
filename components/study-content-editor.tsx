@@ -13,7 +13,7 @@ import { normalizeStudyBlocks, visibleStudyBlocks } from "@/lib/study-blocks";
 type ChangeValue = { items: StudyItem[]; blocks: StudyBlock[] };
 
 type StudyConcept = { ownerType: "drug" | "collection"; ownerId: string; sectionId?: string; blockId?: string };
-export function StudyContentEditor({ items, blocks, mode, onChange, taxonomy, concept, readOnly = false, mnemonic = false }: { items: StudyItem[]; blocks?: StudyBlock[]; mode: FieldInputMode; onChange: (value: ChangeValue) => void; taxonomy?: TaxonomyData; concept?: StudyConcept; readOnly?: boolean; mnemonic?: boolean }) {
+export function StudyContentEditor({ items, blocks, mode, onChange, taxonomy, concept, readOnly = false, mnemonic = false, imageSource }: { items: StudyItem[]; blocks?: StudyBlock[]; mode: FieldInputMode; onChange: (value: ChangeValue) => void; taxonomy?: TaxonomyData; concept?: StudyConcept; readOnly?: boolean; mnemonic?: boolean; imageSource?: (mediaAssetId: string) => string }) {
   const latexShortcuts = useLatexShortcuts();
   const legacyId = useId(); const fileInput = useRef<HTMLInputElement>(null); const editorRoot = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false); const [dragging, setDragging] = useState(false); const [error, setError] = useState<string>();
@@ -188,7 +188,7 @@ export function StudyContentEditor({ items, blocks, mode, onChange, taxonomy, co
       if (block.type === "image") {
         if (block.anchorItemId) return null;
 
-        return <div className="study-flow-block study-image-flow-block" key={block.id}><ImageBlock readOnly={readOnly} conceptTarget={concept ? { ownerType: concept.ownerType, ownerId: concept.ownerId, targetType: "image", targetRef: { sectionId: concept.sectionId, blockId: concept.blockId ?? block.id, mediaAssetId: block.mediaAssetId } } : undefined} block={block} onResize={(widthPercent, xPercent) => updateImage(block.id, { widthPercent, xPercent })} onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-herb-image-block", block.id); }} onDragEnd={(clientX) => { moveImageHorizontally(block.id, clientX); }} onDelete={() => commit(rendered.filter((item) => item.id !== block.id))}/></div>;
+        return <div className="study-flow-block study-image-flow-block" key={block.id}><ImageBlock readOnly={readOnly} imageSource={imageSource} conceptTarget={concept ? { ownerType: concept.ownerType, ownerId: concept.ownerId, targetType: "image", targetRef: { sectionId: concept.sectionId, blockId: concept.blockId ?? block.id, mediaAssetId: block.mediaAssetId } } : undefined} block={block} onResize={(widthPercent, xPercent) => updateImage(block.id, { widthPercent, xPercent })} onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("application/x-herb-image-block", block.id); }} onDragEnd={(clientX) => { moveImageHorizontally(block.id, clientX); }} onDelete={() => commit(rendered.filter((item) => item.id !== block.id))}/></div>;
       }
 
       const offset = topLevelOffset;
@@ -209,6 +209,7 @@ export function StudyContentEditor({ items, blocks, mode, onChange, taxonomy, co
           <ImageBlock
             key={image.id}
             readOnly={readOnly}
+            imageSource={imageSource}
             block={image}
             conceptTarget={concept ? { ownerType: concept.ownerType, ownerId: concept.ownerId, targetType: "image", targetRef: { sectionId: concept.sectionId, blockId: concept.blockId ?? image.id, mediaAssetId: image.mediaAssetId } } : undefined}
             onResize={(widthPercent, xPercent) =>
@@ -251,6 +252,7 @@ function mnemonicEditorBlocks(source: StudyBlock[], legacyItems: StudyItem[], su
 function TextEditor({ items, shortcuts, onChange, conceptTarget, readOnly }: { items: StudyItem[]; shortcuts: import("@/lib/latex-shortcuts").LatexShortcut[]; onChange: (items: StudyItem[]) => void; conceptTarget?: ConceptTarget; readOnly: boolean }) {
   const emptyId = useId(); const item = items[0] ?? { id: `empty-${emptyId}`, text: "" };
   const concepts = useConceptEngine();
+  if (readOnly) return <div className="plain-field-editor snapshot-static-text">{item.text}</div>;
   return <textarea {...(conceptTarget ? conceptTargetAttributes(conceptTarget) : {})} className="plain-field-editor" value={item.text} readOnly={readOnly} onContextMenu={readOnly ? undefined : (event) => conceptTarget && concepts?.openMenu(event, conceptTarget)} onChange={readOnly ? undefined : (event) => { const value = applyLatexShortcuts(event.target.value, false, shortcuts); if (conceptTarget && concepts?.reconcileText(conceptTarget, item.text, value) === false) return; onChange([{ ...item, text: value }]); }} onBlur={readOnly ? undefined : (event) => onChange([{ ...item, text: applyLatexShortcuts(event.currentTarget.value, true, shortcuts) }])} placeholder="내용을 입력하세요"/>;
 }
 
@@ -262,6 +264,7 @@ function ImageBlock({
   onDelete,
   conceptTarget,
   readOnly,
+  imageSource,
 }: {
   block: Extract<StudyBlock, { type: "image" }>;
   onResize: (widthPercent: number, xPercent: number) => void;
@@ -270,6 +273,7 @@ function ImageBlock({
   onDelete: () => void;
   conceptTarget?: ConceptTarget;
   readOnly: boolean;
+  imageSource?: (mediaAssetId: string) => string;
 }) {
   const concepts = useConceptEngine();
   const initialWidth = block.widthPercent ?? ({
@@ -416,7 +420,7 @@ function ImageBlock({
       onContextMenu={(event) => conceptTarget && concepts?.openMenu(event, conceptTarget, undefined, block.mediaAssetId)}
     >
       <img
-        src={`/api/media/${block.mediaAssetId}/content`}
+        src={imageSource?.(block.mediaAssetId) ?? `/api/media/${block.mediaAssetId}/content`}
         alt="학습 자료 이미지"
         draggable={false}
       />

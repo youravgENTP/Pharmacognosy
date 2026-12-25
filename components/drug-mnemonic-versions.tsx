@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Star, X } from "lucide-react";
 import { StudyContentEditor } from "@/components/study-content-editor";
 import type { StudyBlock, StudyItem } from "@/lib/db/schema";
@@ -16,10 +16,11 @@ type MnemonicVersion = {
   isMine: boolean;
 };
 
-type MnemonicContent = { items: StudyItem[]; blocks: StudyBlock[] };
+export type MnemonicSnapshotContent = { items: StudyItem[]; blocks: StudyBlock[]; label?: string };
+type MnemonicContent = Omit<MnemonicSnapshotContent, "label">;
 const NEW_MINE = "__new_mine__";
 
-export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveStatusChange }: { drugId: string; onRemove: () => void; manualSaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>; onSaveStatusChange?: (status: "saved" | "dirty" | "saving" | "error") => void }) {
+export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveStatusChange, onSnapshotContentChange }: { drugId: string; onRemove: () => void; manualSaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>; onSaveStatusChange?: (status: "saved" | "dirty" | "saving" | "error") => void; onSnapshotContentChange?: (content?: MnemonicSnapshotContent) => void }) {
   const [versions, setVersions] = useState<MnemonicVersion[]>([]);
   const [currentUserId, setCurrentUserId] = useState("");
   const [selectedUserId, setSelectedUserId] = useState("");
@@ -69,7 +70,13 @@ export function DrugMnemonicVersions({ drugId, onRemove, manualSaveRef, onSaveSt
   const selected = versions.find((version) => version.userId === selectedUserId);
   const editable = selectedUserId === NEW_MINE || selected?.isMine === true;
   editableRef.current = editable;
-  const labels = versionLabels(versions);
+  const labels = useMemo(() => versionLabels(versions), [versions]);
+
+  useEffect(() => {
+    if (loading) return onSnapshotContentChange?.();
+    onSnapshotContentChange?.({ ...content, label: selected ? labels.get(selected.userId) : "내 암기법" });
+  }, [content, labels, loading, onSnapshotContentChange, selected]);
+  useEffect(() => () => onSnapshotContentChange?.(), [onSnapshotContentChange]);
 
   useEffect(() => {
     if (!manualSaveRef) return;
